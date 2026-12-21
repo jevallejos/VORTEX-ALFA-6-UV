@@ -1,0 +1,15 @@
+# Local research datasets and census artifacts (never commit)
+data_local/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.mypy_cache/
+
+# Atomic temp files and virtual environments
+*.tmp
+.venv/
+venv/
