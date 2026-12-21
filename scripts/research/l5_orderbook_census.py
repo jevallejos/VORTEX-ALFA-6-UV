@@ -12,6 +12,7 @@ from v6uv_common import (  # noqa: E402
     E8, bps_e8, div_round_half_even, format_e8, http_get_json, median_e8,
     mul_e8, parse_e8, utc_now_iso, write_json_canonical, write_text_lf,
 )
+from v6uv_progress import ProgressBar  # noqa: E402
 
 TIERS_USD: tuple[int, ...] = (100, 200, 500, 1000, 2000)
 DEFAULT_EXTRA_SYMBOLS = "FILUSDT,IOTXUSDT,NMRUSDT,RIVERUSDT,ZETAUSDT"
@@ -213,6 +214,7 @@ def run_l5_census(
     out_dir: str | Path = "data_local", from_bybit_manifest: str | Path | None = "data_local/census/download_manifest.json",
     top_n: int = 25, extra_census_symbols: str | Iterable[str] = DEFAULT_EXTRA_SYMBOLS, samples: int = 6,
     interval_sec: float = 2.0, fetch_fn: Callable[[str], dict[str, Any]] = http_get_json, sleep_fn: Callable[[float], None] = time.sleep,
+    show_progress: bool = False,
 ) -> dict[str, Any]:
     """Run round-robin Bybit V5 L5/L50 orderbook census and emit JSON + CSV artifacts."""
     if samples < 1:
@@ -225,8 +227,11 @@ def run_l5_census(
     targets = _parse_symbols_arg([*manifest_syms, *extra_syms])
     raw_snaps: dict[str, list[dict[str, Any]]] = {sym: [] for sym in targets}
     errors: dict[str, list[str]] = {sym: [] for sym in targets}
+    pb = ProgressBar("l5_census", samples * len(targets), enabled=show_progress)
     for pass_idx in range(samples):
         for sym in targets:
+            tag = f"S{pass_idx + 1}/{samples} {sym}"
+            pb.set_detail(tag)
             url = f"{BYBIT_ORDERBOOK_URL}?category=linear&symbol={urllib.parse.quote(sym, safe='')}&limit=50"
             try:
                 ob_raw, err = _unwrap_ob_response(fetch_fn(url))
@@ -236,8 +241,10 @@ def run_l5_census(
                     raw_snaps[sym].append(analyze_orderbook_snapshot(ob_raw, tiers_usd=TIERS_USD))
             except Exception as exc:
                 errors[sym].append(f"pass_{pass_idx}: {type(exc).__name__}: {exc}")
+            pb.advance(1, tag)
         if pass_idx + 1 < samples and interval_sec > 0:
             sleep_fn(interval_sec)
+    pb.finish()
     symbol_reports = [
         _aggregate_symbol(
             sym, [t for t in ("BYBIT_MANIFEST" if sym in manifest_set else "", "M1_EXCLUSIVE_AUDIT" if sym in extra_set else "") if t],
@@ -318,11 +325,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--extra-census-symbols", default=DEFAULT_EXTRA_SYMBOLS)
     p.add_argument("--samples", type=int, default=6)
     p.add_argument("--interval-sec", type=float, default=2.0)
+    p.add_argument("--no-progress", action="store_true")
     p.add_argument("--self-test", action="store_true", help="Run offline closed-form E8 book-walking self-tests")
     args = p.parse_args(argv)
     if args.self_test:
         return _run_self_test()
-    rep = run_l5_census(args.out_dir, args.from_bybit_manifest, args.top_n, args.extra_census_symbols, args.samples, args.interval_sec)
+    rep = run_l5_census(args.out_dir, args.from_bybit_manifest, args.top_n, args.extra_census_symbols, args.samples, args.interval_sec, show_progress=not args.no_progress)
     print(json.dumps({"status": "OK", "symbols_count": rep["symbols_count"], "cross_sectional_warning": rep["cross_sectional_warning"]}, sort_keys=True))
     return 0
 

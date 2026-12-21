@@ -3,17 +3,13 @@
 
 from __future__ import annotations
 
-import argparse
+import argparse, sys, tempfile, time, urllib.parse
 from pathlib import Path
-import sys
-import tempfile, time, urllib.parse
 from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from v6uv_common import (  # noqa: E402
-    E8, div_round_half_even, format_e8, http_get_json, parse_e8,
-    read_jsonl, utc_ms_to_iso, utc_now_iso, write_json_canonical, write_jsonl_canonical,
-)
+from v6uv_common import E8, div_round_half_even, format_e8, http_get_json, parse_e8, read_jsonl, utc_ms_to_iso, utc_now_iso, write_json_canonical, write_jsonl_canonical  # noqa: E402
+from v6uv_progress import ProgressBar  # noqa: E402
 
 BYBIT_BASE = "https://api.bybit.com"
 INSTRUMENT_STATUSES = ("Trading", "Settling", "Delivering", "Closed", "PreLaunch")
@@ -134,11 +130,7 @@ def fetch_instruments_and_tickers(fetch_fn: Callable[[str], dict[str, Any]] = ht
     if not t_resp.get("ok") or t_data.get("retCode") != 0:
         raise RuntimeError(f"tickers query failed: {t_resp.get('error') or t_data.get('retMsg')}")
     tickers = [{**raw_t, "turnover24h_e8": parse_e8(s) if (s := str(raw_t.get("turnover24h") or "").strip()) else None} for raw_t in (t_data.get("result") or {}).get("list") or []]
-    return {
-        "captured_at_utc": utc_now_iso(), "category": "linear", "status_query_results": status_query_results,
-        "status_counts_all_linear": counts_all, "status_counts_usdt_perp": counts_perp,
-        "instrument_count": len(instruments), "instruments": instruments, "ticker_count": len(tickers), "tickers": tickers,
-    }
+    return {"captured_at_utc": utc_now_iso(), "category": "linear", "status_query_results": status_query_results, "status_counts_all_linear": counts_all, "status_counts_usdt_perp": counts_perp, "instrument_count": len(instruments), "instruments": instruments, "ticker_count": len(tickers), "tickers": tickers}
 
 
 def _inst_priority(inst: dict[str, Any]) -> tuple[bool, bool, int]:
@@ -173,12 +165,7 @@ def _merge_selected_symbols(
         if f_hr <= 0 and inst:
             f_min = _parse_int(inst.get("fundingInterval"))
             f_hr = f_min // 60 if f_min > 0 and f_min % 60 == 0 else 0
-        merged.append({
-            "symbol": sym, "role": roles[0], "roles": roles, "eligible_rank": elig["rank"] if elig else None,
-            "turnover24h_e8": to_e8, "turnover24h_str": format_e8(to_e8) if to_e8 is not None else None,
-            "status": str(inst.get("status", "MISSING")) if inst else "MISSING",
-            "launch_time_ms": _parse_int(inst.get("launchTime")) if inst else 0, "funding_interval_hours": f_hr if f_hr > 0 else 8,
-        })
+        merged.append({"symbol": sym, "role": roles[0], "roles": roles, "eligible_rank": elig["rank"] if elig else None, "turnover24h_e8": to_e8, "turnover24h_str": format_e8(to_e8) if to_e8 is not None else None, "status": str(inst.get("status", "MISSING")) if inst else "MISSING", "launch_time_ms": _parse_int(inst.get("launchTime")) if inst else 0, "funding_interval_hours": f_hr if f_hr > 0 else 8})
     return merged
 
 
@@ -259,17 +246,13 @@ def _sync_symbol_series(
         merged = infer_funding_intervals(merged)
     if incoming or (not fpath.exists() and err_msg is None):
         write_jsonl_canonical(fpath, merged)
-    return {
-        "path": rel_path, "rows": len(merged),
-        "first_ts_ms": merged[0]["ts_ms"] if merged else None, "last_ts_ms": merged[-1]["ts_ms"] if merged else None,
-        "first_utc": utc_ms_to_iso(merged[0]["ts_ms"]) if merged else None, "last_utc": utc_ms_to_iso(merged[-1]["ts_ms"]) if merged else None,
-        "skipped_cached": skipped, "fetched_rows": len(incoming), "error": err_msg,
-    }
+    return {"path": rel_path, "rows": len(merged), "first_ts_ms": merged[0]["ts_ms"] if merged else None, "last_ts_ms": merged[-1]["ts_ms"] if merged else None, "first_utc": utc_ms_to_iso(merged[0]["ts_ms"]) if merged else None, "last_utc": utc_ms_to_iso(merged[-1]["ts_ms"]) if merged else None, "skipped_cached": skipped, "fetched_rows": len(incoming), "error": err_msg}
 
 
 def run_collection(
     out_dir: str | Path, days: int, min_vol_byb_usd: str, max_symbols: int,
     regime_anchors: list[str], extra_census_symbols: list[str], fetch_fn: Callable[[str], dict[str, Any]] = http_get_json,
+    show_progress: bool = False,
 ) -> dict[str, Any]:
     """Run Bybit V5 census, dynamic universe selection, and historical download."""
     root, min_vol_e8 = Path(out_dir), parse_e8(min_vol_byb_usd)
@@ -279,7 +262,17 @@ def run_collection(
     selected_symbols = _merge_selected_symbols(eligible_ranked, selected_dynamic, snapshot["instruments"], snapshot["tickers"], regime_anchors, extra_census_symbols)
     window_end_ms = (int(time.time() * 1000) // HOUR_MS) * HOUR_MS
     window_start_ms = window_end_ms - days * DAY_MS
-    series_coverage = {sm["symbol"]: {spec[0]: _sync_symbol_series(root, sm, spec, window_start_ms, window_end_ms, fetch_fn) for spec in SERIES_SPECS} for sm in selected_symbols}
+    pb = ProgressBar("bybit_v5", len(selected_symbols) * len(SERIES_SPECS), enabled=show_progress)
+    series_coverage: dict[str, dict[str, Any]] = {}
+    for sm in selected_symbols:
+        sym = sm["symbol"]
+        series_coverage[sym] = {}
+        for spec in SERIES_SPECS:
+            tag = f"{sym} {spec[0]}"
+            pb.set_detail(tag)
+            series_coverage[sym][spec[0]] = _sync_symbol_series(root, sm, spec, window_start_ms, window_end_ms, fetch_fn)
+            pb.advance(1, tag)
+    pb.finish()
     min_vol_val: int | str = int(min_vol_byb_usd) if str(min_vol_byb_usd).strip().isdigit() else min_vol_byb_usd
     manifest = {
         "generated_at_utc": utc_now_iso(), "window_start_ms": window_start_ms, "window_end_ms": window_end_ms,
@@ -327,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         ("--out-dir", {"default": "data_local"}), ("--days", {"type": int, "default": 365}),
         ("--min-vol-byb-usd", {"default": "20000000"}), ("--max-symbols", {"type": int, "default": 0}),
         ("--regime-anchors", {"default": DEFAULT_REGIME_ANCHORS}), ("--extra-census-symbols", {"default": ""}),
-        ("--self-test", {"action": "store_true"}),
+        ("--no-progress", {"action": "store_true"}), ("--self-test", {"action": "store_true"}),
     ]:
         parser.add_argument(flag, **kw)
     args = parser.parse_args(argv)
@@ -336,6 +329,7 @@ def main(argv: list[str] | None = None) -> int:
     manifest = run_collection(
         args.out_dir, args.days, args.min_vol_byb_usd, args.max_symbols,
         _parse_symbol_csv(args.regime_anchors), _parse_symbol_csv(args.extra_census_symbols),
+        show_progress=not args.no_progress,
     )
     print(f"Bybit V5 collection complete: eligible={len(manifest['eligible_universe_ranked'])} selected={len(manifest['selected_symbols'])}")
     return 0

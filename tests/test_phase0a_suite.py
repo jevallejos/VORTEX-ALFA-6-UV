@@ -14,7 +14,7 @@ RESEARCH_DIR = REPO_ROOT / "scripts" / "research"
 if str(RESEARCH_DIR) not in sys.path:
     sys.path.insert(0, str(RESEARCH_DIR))
 
-import binance_fapi_collector, bybit_v5_collector, dataset_auditor, l5_orderbook_census, v6uv_common  # noqa: E402
+import binance_fapi_collector, bybit_v5_collector, dataset_auditor, l5_orderbook_census, v6uv_common, v6uv_progress  # noqa: E402
 
 E8, HOUR_MS, DAY_MS = 100_000_000, 3_600_000, 86_400_000
 BANNED_TICKERS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "FILUSDT", "IOTXUSDT", "NMRUSDT", "RIVERUSDT", "ZETAUSDT")
@@ -103,13 +103,7 @@ class TestExactE8Arithmetic(unittest.TestCase):
         with self.assertRaises(ValueError):
             v6uv_common.parse_e8("0.000000005", strict=True)
         for bad_int in (True, False, 1.25, None, "100"):
-            for fn in (
-                lambda x: v6uv_common.format_e8(x),
-                lambda x: v6uv_common.mul_e8(x, E8),
-                lambda x: v6uv_common.div_e8(E8, x),
-                lambda x: v6uv_common.bps_e8(x, E8),
-                lambda x: v6uv_common.div_round_half_even(x, 2),
-            ):
+            for fn in (v6uv_common.format_e8, lambda x: v6uv_common.mul_e8(x, E8), lambda x: v6uv_common.div_e8(E8, x), lambda x: v6uv_common.bps_e8(x, E8), lambda x: v6uv_common.div_round_half_even(x, 2)):
                 with self.assertRaises((ValueError, TypeError)):
                     fn(bad_int)
 
@@ -318,15 +312,38 @@ class TestHygieneAndAstSecurityAudit(unittest.TestCase):
             (RESEARCH_DIR / "l5_orderbook_census.py", "simulate_walk_book"),
             (RESEARCH_DIR / "l5_orderbook_census.py", "analyze_orderbook_snapshot"),
             (RESEARCH_DIR / "bybit_v5_collector.py", "select_dynamic_universe"),
+            (RESEARCH_DIR / "v6uv_progress.py", None),
         ]
         for fpath, fname in targets:
-            fnode, fseg = self._extract_func(fpath, fname)
-            self.assertNotRegex(fseg, r"\bfloat\s*\(", f"float() call found in {fpath.name}:{fname}")
+            if fname is None:
+                fseg = fpath.read_text(encoding="utf-8")
+                fnode: ast.AST = ast.parse(fseg, filename=str(fpath))
+            else:
+                fnode, fseg = self._extract_func(fpath, fname)
+            label = f"{fpath.name}:{fname or '<module>'}"
+            self.assertNotRegex(fseg, r"\bfloat\s*\(", f"float() call found in {label}")
             for node in ast.walk(fnode):
                 if isinstance(node, ast.Call):
                     callee = node.func
                     is_float = (isinstance(callee, ast.Name) and callee.id == "float") or (isinstance(callee, ast.Attribute) and callee.attr == "float")
-                    self.assertFalse(is_float, f"AST float() call found in {fpath.name}:{fname}")
+                    self.assertFalse(is_float, f"AST float() call found in {label}")
+
+    def test_progress_bar_deterministic_stderr_and_silent(self) -> None:
+        buf, ticks = io.StringIO(), iter([0, 0, 10_000_000_000, 20_000_000_000])
+        with patch.object(v6uv_progress.time, "monotonic_ns", side_effect=lambda: next(ticks)):
+            pb = v6uv_progress.ProgressBar("bybit_v5", 4, enabled=True, width=8, stream=buf, min_refresh_ms=0)
+            pb.set_detail("SOLUSDT kline_5m")
+            pb.advance(2, "ETHUSDT kline_5m")
+            pb.finish("DONE")
+        frames = buf.getvalue().split("\r")
+        self.assertEqual((len(frames), frames[0], frames[-1].endswith("\n")), (4, "", True))
+        self.assertIn("0% (0/4) ELAPSED 00:00:00 ETA --:--:-- | SOLUSDT kline_5m", frames[1])
+        self.assertIn("50% (2/4) ELAPSED 00:00:10 ETA 00:00:10 | ETHUSDT kline_5m", frames[2])
+        self.assertIn("100% (4/4) ELAPSED 00:00:20 ETA 00:00:00 | DONE", frames[3])
+        silent = io.StringIO()
+        pb_off = v6uv_progress.ProgressBar("silent", 2, enabled=False, stream=silent)
+        pb_off.set_detail("BTCUSDT"); pb_off.advance(1, "BTCUSDT"); pb_off.finish("DONE")
+        self.assertEqual(silent.getvalue(), "")
 
 
 if __name__ == "__main__":

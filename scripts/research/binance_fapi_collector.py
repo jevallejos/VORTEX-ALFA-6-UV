@@ -3,26 +3,16 @@
 
 from __future__ import annotations
 
-import argparse
-import contextlib
-import io
-import json
+import argparse, contextlib, io, json, sys, tempfile, time, urllib.error, urllib.parse
 from pathlib import Path
-import sys
-import tempfile
-import time
 from typing import Any, Callable, Iterable
-import urllib.error
-import urllib.parse
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from v6uv_common import (  # noqa: E402
-    div_e8, http_get_json, parse_e8, read_jsonl,
-    utc_ms_to_iso, utc_now_iso, write_json_canonical, write_jsonl_canonical,
-)
+from v6uv_common import div_e8, http_get_json, parse_e8, read_jsonl, utc_ms_to_iso, utc_now_iso, write_json_canonical, write_jsonl_canonical  # noqa: E402
+from v6uv_progress import ProgressBar  # noqa: E402
 
 BINANCE_FAPI_KLINES_URL = "https://fapi.binance.com/fapi/v1/klines"
 HOUR_MS = 3_600_000
@@ -148,6 +138,7 @@ def collect_binance_1h(
     window_start_ms: int,
     window_end_ms: int,
     fetch_fn: Callable[[str], dict[str, Any]] = http_get_json,
+    show_progress: bool = False,
 ) -> dict[str, Any]:
     """Collect Binance Futures 1h klines idempotently with resilient 451/403/network degradation."""
     if isinstance(window_start_ms, bool) or not isinstance(window_start_ms, int):
@@ -161,14 +152,17 @@ def collect_binance_1h(
     symbols_ok, symbols_unavailable, row_counts = [], [], {}
     degraded: dict[str, Any] | None = None
     any_http_200 = False
+    pb = ProgressBar("binance_1h", len(req_symbols), enabled=show_progress)
 
     for sym in req_symbols:
+        pb.set_detail(sym)
         sym_path = out_root / "binance_1h" / f"{sym}.jsonl"
         by_ts = _load_existing_rows(sym_path)
         ranges = _missing_ranges(by_ts, window_start_ms, window_end_ms)
         if not ranges:
             symbols_ok.append(sym)
             row_counts[sym] = len(by_ts)
+            pb.advance(1, f"{sym} [CACHED]")
             continue
 
         sym_failed_kind, fetched_count = "OK", 0
@@ -184,6 +178,8 @@ def collect_binance_1h(
             if meta["kind"] == "SYMBOL_400":
                 sym_failed_kind = "SYMBOL_400"
                 symbols_unavailable.append({"symbol": sym, "http_status": 400, "error": meta["error"]})
+                if pb.enabled:
+                    pb.stream.write("\n")
                 print(f"[WARN] Binance symbol unavailable ({sym}): {meta['error']}", file=sys.stderr)
                 break
 
@@ -191,13 +187,18 @@ def collect_binance_1h(
             if fetched_count > 0:
                 write_jsonl_canonical(sym_path, [by_ts[ts] for ts in sorted(by_ts)])
             assert degraded is not None
+            pb.finish(f"{sym} [{degraded['status']}]")
             print(f"[WARN] Binance collection degraded ({degraded['status']}): {degraded['error']}", file=sys.stderr)
             break
+        if sym_failed_kind == "SYMBOL_400":
+            pb.advance(1, f"{sym} [UNAVAILABLE]")
         if sym_failed_kind == "OK":
             sorted_rows = [by_ts[ts] for ts in sorted(by_ts)]
             write_jsonl_canonical(sym_path, sorted_rows)
             symbols_ok.append(sym)
             row_counts[sym] = len(sorted_rows)
+            pb.advance(1, sym)
+    pb.finish()
 
     if degraded is not None:
         final_status, final_http_status, final_error = str(degraded["status"]), degraded["http_status"], str(degraded["error"])
@@ -319,6 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, default=None, help="Lookback days (default: 365, or manifest days)")
     parser.add_argument("--symbols", default="", help="Comma-separated symbols (overrides Bybit manifest)")
     parser.add_argument("--from-bybit-manifest", default="data_local/census/download_manifest.json", help="Path to Bybit download_manifest.json")
+    parser.add_argument("--no-progress", action="store_true", help="Disable stderr progress bar")
     parser.add_argument("--self-test", action="store_true", help="Run offline self-tests")
     args = parser.parse_args(argv)
     if args.self_test:
@@ -328,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
-    summary = collect_binance_1h(args.out_dir, symbols, window_start_ms, window_end_ms, fetch_fn=http_get_json)
+    summary = collect_binance_1h(args.out_dir, symbols, window_start_ms, window_end_ms, fetch_fn=http_get_json, show_progress=not args.no_progress)
     print(json.dumps(summary, sort_keys=True))
     return 0
 
