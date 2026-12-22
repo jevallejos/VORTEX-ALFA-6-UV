@@ -12,6 +12,7 @@ Indice oficial de trazabilidad del repositorio tras el reinicio limpio hacia el 
 | **Fase 0H-B** | Simulador FIFO L2 *(planificado)* | `K_HFT <= 8` | `PENDIENTE` | Replay FIFO con `RTT >= 25 ms` y `<= 25%` cancelaciones bajo aritmetica entera E8. |
 | **Fase 0H-C** | Evaluacion `H1..H6` *(planificado)* | `K_HFT <= 8` | `PENDIENTE` | Graduacion obligatoria (`6/6 GO`) antes de habilitar Fase 1 (Rust 4 Leyes D, $0.00 primero). |
 | **Fase 0H-A (Cierre Infraestructura L2)** | [DOCS/PHASE_0HA_HFT_CLOSURE_REPORT.md](PHASE_0HA_HFT_CLOSURE_REPORT.md) | `K_HFT = 0` | `PASS / LISTO PARA CAPTURA 7 DIAS` | Selector Capa 0, cliente RFC 6455, grabador horario `.jsonl.gz` y auditor E8 verificados (16/16 tests, AST 0-float, 2x SHA-256, smoke live 90s con 7 simbolos y 0 gaps/cruzados). |
+| **Fase 0H-B (Construccion Simulador + Baul 360)** | [DOCS/PHASE_0HB_BUILD_CLOSURE_REPORT.md](PHASE_0HB_BUILD_CLOSURE_REPORT.md) | `K_HFT = 0 real / 8 reservado` | `BUILD_CERTIFIED_PENDING_7D_TAPE` | Simulador FIFO L2 E8 (RTT>=25ms, <=25% cancel), Capas 0-5, Baul Forense 360 (7 esquemas), Analizador H1..H6 y Runner K=8 certificados (26/26 unittest, AST 0-float 4/4, 2x SHA-256 sintetico, 0 acceso a cinta live). |
 
 ## Inventario Versionable Vigente (Nucleo Base)
 
