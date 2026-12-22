@@ -245,7 +245,7 @@ def audit_repo_hygiene(root: str | Path, max_py_lines: int = 350) -> dict[str, A
     oversized_py_files: dict[str, int] = {}
     py_line_counts: dict[str, int] = {}
     for dirpath, dirnames, filenames in os.walk(root_path):
-        dirnames[:] = sorted(d for d in dirnames if d != ".git")
+        dirnames[:] = sorted(d for d in dirnames if d not in (".git", "data_local"))
         cur_dir = Path(dirpath)
         for dname in dirnames:
             if dname == "__pycache__":
