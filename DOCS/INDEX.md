@@ -5,3 +5,4 @@ Registro maestro de entregables forenses y auditorías por fase bajo presupuesto
 | Fecha (UTC) | Fase | Presupuesto estadístico | Veredicto | Documento oficial | Ruta en repositorio |
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | `2026-12-21` | Fase 0A | `K = 0` (`M_cum_v6uv = 0`) | **PASS** | [PHASE_0A_CLOSURE_REPORT.md](PHASE_0A_CLOSURE_REPORT.md) | `DOCS/PHASE_0A_CLOSURE_REPORT.md` |
+| `2026-12-22` | Fase 0B + 0C | `K = 12` (`M_cum_v6uv = 12`) | **FALSADO_KILL** | [PHASE_0B_CLOSURE_REPORT.md](PHASE_0B_CLOSURE_REPORT.md) | `DOCS/PHASE_0B_CLOSURE_REPORT.md` |
