@@ -1,15 +1,18 @@
-# Local research datasets and census artifacts (never commit)
+# Local research datasets, L2 tapes, and temporary artifacts (never commit)
 data_local/
+*.jsonl.gz
+*.parquet
+*.tmp
 
 # Python bytecode and caches
 __pycache__/
-*.py[cod]
-*$py.class
+*.pyc
 *.pyo
+*.pyd
+*$py.class
 .pytest_cache/
 .mypy_cache/
 
-# Atomic temp files and virtual environments
-*.tmp
+# Virtual environments
 .venv/
 venv/
